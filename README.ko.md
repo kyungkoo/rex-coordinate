@@ -57,13 +57,14 @@ ln -s "$PWD/skills/rex-coordinate" ~/.claude/skills/rex-coordinate
 
 ## 동작 방식
 
-Claude worker는 Claude Code의 백그라운드 세션이고, 탭은 그 세션에 연결한 화면입니다. 부족한 부분만 작은 bash 스크립트 세 개로 채웁니다.
+Claude worker는 Claude Code의 백그라운드 세션이고, 탭은 그 세션에 연결한 화면입니다. 부족한 부분만 작은 bash 스크립트 네 개로 채웁니다.
 
 | 스크립트 | 하는 일 |
 |---|---|
 | `wait-claude` | Claude worker가 끝나거나 답을 기다릴 때까지 기다립니다 |
 | `codex-worker` | 탭에서 대화형 Codex를 띄우고, 추가 지시를 보내고, 답변을 기다려 돌려줍니다 |
 | `layout` | worker를 탭과 pane 사이에서 옮긴 뒤 보던 포커스를 되돌립니다 |
+| `workers` | lead 세션이 띄운 worker와 워크트리 경로를 기록하고 조회합니다 |
 
 ## 라이선스
 

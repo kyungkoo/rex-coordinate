@@ -1,0 +1,118 @@
+#!/bin/bash
+# Track workers started by this lead session so IDs and worktrees survive compaction.
+#   workers add TYPE KEY BLOCK NAME [WORKDIR]   record or update a worker (claude or codex)
+#   workers list [--json]                       list this lead's workers (alias: ls)
+#   workers rm TARGET                           remove entries matching BLOCK or KEY (alias: remove)
+#   workers clear                               delete this lead's registry file
+set -euo pipefail
+: "${REX_BLOCK:?rex-coordinate only works inside the Rex terminal}"
+usage() { sed -n '2,6p' "$0"; exit 2; }
+
+if ! [[ $REX_BLOCK =~ ^[A-Za-z0-9_.-]+$ ]] || [ "$REX_BLOCK" = "." ] || [ "$REX_BLOCK" = ".." ]; then
+  echo "invalid REX_BLOCK: $REX_BLOCK" >&2
+  exit 2
+fi
+
+cache=$HOME/.cache/rex-coordinate
+mkdir -p -m 700 "$cache"
+reg=$cache/lead-${REX_BLOCK}.jsonl
+lock=$cache/lead-${REX_BLOCK}.lock
+tmp=''
+locked=0
+
+cleanup() {
+  [ -z "$tmp" ] || rm -f "$tmp"
+  if [ "$locked" -eq 1 ]; then
+    rm -f "$lock/pid"
+    rmdir "$lock" 2>/dev/null || true
+    locked=0
+  fi
+}
+
+acquire_lock() {
+  local tries=0 holder=''
+  trap cleanup EXIT
+  while ! mkdir "$lock" 2>/dev/null; do
+    tries=$((tries + 1))
+    if [ "$tries" -ge 10 ] && [ -f "$lock/pid" ]; then
+      holder=$(cat "$lock/pid" 2>/dev/null || true)
+      if [[ $holder =~ ^[0-9]+$ ]] && ! kill -0 "$holder" 2>/dev/null; then
+        rm -f "$lock/pid"
+        rmdir "$lock" 2>/dev/null || true
+        continue
+      fi
+    fi
+    if [ "$tries" -ge 50 ]; then
+      echo "failed to acquire registry lock: $lock" >&2
+      exit 1
+    fi
+    sleep 0.1
+  done
+  locked=1
+  printf '%s\n' "$$" >"$lock/pid"
+}
+
+mode=${1:-}
+case "$mode" in
+  add)
+    [ $# -eq 5 ] || [ $# -eq 6 ] || usage
+    type=$2 key=$3 block=$4 name=$5 workdir=${6:-}
+    case "$type" in
+      claude|codex) ;;
+      *) echo "invalid worker type: $type (expected claude or codex)" >&2; exit 2 ;;
+    esac
+    if [ -z "$key" ] || [ -z "$block" ] || [ -z "$name" ]; then
+      usage
+    fi
+    acquire_lock
+    tmp=$(mktemp "$cache/lead.XXXXXX")
+    # shellcheck disable=SC2016
+    if [ -f "$reg" ]; then
+      jq -c --arg t "$type" --arg k "$key" --arg b "$block" \
+        'select(.block != $b and (($k == "-") or (.type != $t) or (.key != $k)))' "$reg" >"$tmp"
+    fi
+    # shellcheck disable=SC2016
+    jq -cn --arg t "$type" --arg k "$key" --arg b "$block" --arg n "$name" --arg w "$workdir" \
+      '{type: $t, key: $k, block: $b, name: $n, workdir: $w}' >>"$tmp"
+    mv "$tmp" "$reg"
+    tmp=''
+    ;;
+  list|ls)
+    [ $# -le 2 ] || usage
+    fmt=${2:-}
+    if [ -z "$fmt" ]; then
+      [ ! -f "$reg" ] || jq -r '[.type, .key, .block, .name, (if (.workdir // "") == "" then "-" else .workdir end)] | @tsv' "$reg"
+    elif [ "$fmt" = "--json" ]; then
+      if [ -f "$reg" ]; then
+        jq -s '.' "$reg"
+      else
+        echo '[]'
+      fi
+    else
+      usage
+    fi
+    ;;
+  rm|remove)
+    [ $# -eq 2 ] || usage
+    target=$2
+    [ -n "$target" ] || usage
+    acquire_lock
+    if [ -f "$reg" ]; then
+      tmp=$(mktemp "$cache/lead.XXXXXX")
+      # shellcheck disable=SC2016
+      jq -c --arg t "$target" 'select(.block != $t and .key != $t)' "$reg" >"$tmp"
+      if [ -s "$tmp" ]; then
+        mv "$tmp" "$reg"
+        tmp=''
+      else
+        rm -f "$reg"
+      fi
+    fi
+    ;;
+  clear)
+    [ $# -eq 1 ] || usage
+    acquire_lock
+    rm -f "$reg"
+    ;;
+  *) usage ;;
+esac
