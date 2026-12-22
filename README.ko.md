@@ -26,14 +26,15 @@ macOS에서 Rex 1.0.1, Claude Code 2.1.354, Codex CLI 0.179.0으로 시험했습
 ## 설치
 
 ```sh
-git clone https://github.com/kyungkoo/rex-coordinate.git ~/github/rex-coordinate
+git clone https://github.com/kyungkoo/rex-coordinate.git
+cd rex-coordinate
 mkdir -p ~/.claude/skills
-ln -s ~/github/rex-coordinate/skills/rex-coordinate ~/.claude/skills/rex-coordinate
+ln -s "$PWD/skills/rex-coordinate" ~/.claude/skills/rex-coordinate
 ```
 
-다른 폴더에 클론해도 됩니다. 그때는 `ln` 명령의 경로도 같이 바꿉니다. 설치한 뒤 Rex 안에서 Claude Code 세션을 새로 시작합니다.
+설치한 뒤 Rex 안에서 Claude Code 세션을 새로 시작합니다. 스킬은 클론한 폴더를 가리키는 링크이므로 그 폴더를 지우지 않습니다.
 
-업데이트는 `git -C ~/github/rex-coordinate pull`로 합니다. 제거는 `rm ~/.claude/skills/rex-coordinate`로 하며, 이 명령은 링크만 지웁니다.
+업데이트하려면 클론한 폴더에서 `git pull`을 실행합니다. 제거는 `rm ~/.claude/skills/rex-coordinate`로 하며, 이 명령은 링크만 지웁니다.
 
 ## 사용법
 

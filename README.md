@@ -26,14 +26,15 @@ Tested on macOS with Rex 1.0.1, Claude Code 2.1.354, and Codex CLI 0.179.0. Othe
 ## Install
 
 ```sh
-git clone https://github.com/kyungkoo/rex-coordinate.git ~/github/rex-coordinate
+git clone https://github.com/kyungkoo/rex-coordinate.git
+cd rex-coordinate
 mkdir -p ~/.claude/skills
-ln -s ~/github/rex-coordinate/skills/rex-coordinate ~/.claude/skills/rex-coordinate
+ln -s "$PWD/skills/rex-coordinate" ~/.claude/skills/rex-coordinate
 ```
 
-You can clone it anywhere; use the same path in the `ln` command. Then start a new Claude Code session inside Rex.
+Then start a new Claude Code session inside Rex. The skill is a link to the cloned folder, so keep that folder.
 
-Update with `git -C ~/github/rex-coordinate pull`. Uninstall with `rm ~/.claude/skills/rex-coordinate`, which removes only the link.
+To update, run `git pull` in the cloned folder. To uninstall, run `rm ~/.claude/skills/rex-coordinate`, which removes only the link.
 
 ## Use
 
