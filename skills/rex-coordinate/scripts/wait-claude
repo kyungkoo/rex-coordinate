@@ -7,7 +7,8 @@ set -euo pipefail
 
 claude_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
 cache=$HOME/.cache/rex-coordinate
-mkdir -p -m 700 "$cache"
+(umask 077 && mkdir -p "$cache")
+chmod 700 "$cache"
 seen=$cache/$1
 fails=0
 

@@ -14,7 +14,8 @@ if ! [[ $REX_BLOCK =~ ^[A-Za-z0-9_.-]+$ ]] || [ "$REX_BLOCK" = "." ] || [ "$REX_
 fi
 
 cache=$HOME/.cache/rex-coordinate
-mkdir -p -m 700 "$cache"
+(umask 077 && mkdir -p "$cache")
+chmod 700 "$cache"
 reg=$cache/lead-${REX_BLOCK}.jsonl
 lock=$cache/lead-${REX_BLOCK}.lock
 tmp=''
