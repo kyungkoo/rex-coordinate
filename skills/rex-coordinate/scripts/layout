@@ -3,6 +3,7 @@
 #   layout side BLOCK...    lead 오른쪽에 위에서 아래로 놓는다
 #   layout tab BLOCK NAME   NAME이라는 탭으로 되돌린다
 set -euo pipefail
+: "${REX_BLOCK:?Rex 터미널 안에서만 쓸 수 있습니다}"
 before=$(rex window ls --json | jq -r '.active_window_id as $a | .windows[] | select(.window_id == $a) | .focused_block_id')
 case ${1:-} in
   side)

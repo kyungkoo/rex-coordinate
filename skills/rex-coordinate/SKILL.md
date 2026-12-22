@@ -9,7 +9,7 @@ description: Rex 터미널에서 메인 세션(lead)이 별도의 Claude Code나
 
 - worker는 lead가 띄운 별도 세션이다. worker마다 Rex 탭이 하나 생긴다.
 - worker는 다른 worker를 띄우지 않는다. 지시문에 이 말을 넣는다.
-- `$REX_BLOCK`이 없으면 이 스킬을 쓰지 않는다. 세션 시작 안내에 Rex가 pane을 알 수 없다고 나오면, 탭을 열 세션을 사용자에게 먼저 묻는다.
+- 먼저 `echo "$REX_BLOCK"`으로 Rex 안인지 확인한다. 비어 있으면 worker를 하나도 띄우지 말고, Rex 밖이라 이 스킬을 쓸 수 없다고 알린 뒤 직접 처리하거나 서브에이전트를 쓴다. 세션 시작 안내에 Rex가 pane을 알 수 없다고 나오면, 탭을 열 세션을 사용자에게 먼저 묻는다.
 
 아래에서 `S`는 이 파일이 있는 폴더의 `scripts` 절대 경로다.
 
@@ -51,7 +51,7 @@ worker는 이 대화를 보지 못한다. 임시 폴더에 지시문 파일을 �
 ## 4. Claude worker
 
 ```sh
-cd "$dir" && claude --bg --name "로그인 수정 (Claude)" --model opus --effort high -- "$(cat "$brief_file")"
+[ -n "$REX_BLOCK" ] && cd "$dir" && claude --bg --name "로그인 수정 (Claude)" --model opus --effort high -- "$(cat "$brief_file")"
 rex window new "로그인 수정 (Claude)" --focus=false --json -- claude attach ID
 ```
 

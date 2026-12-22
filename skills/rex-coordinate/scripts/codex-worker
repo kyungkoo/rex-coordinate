@@ -15,6 +15,7 @@ if [ "${1:-}" = --in-tab ]; then
   exit $code
 fi
 
+: "${REX_BLOCK:?Rex 터미널 안에서만 쓸 수 있습니다}"
 [ $# -ge 6 ] || { sed -n '2,5p' "$0"; exit 2; }
 name=$1 model=$3 effort=$4 sandbox=$5 session=${7:-}
 dir=$(cd "$2" && pwd)
