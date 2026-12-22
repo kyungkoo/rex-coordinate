@@ -1,0 +1,25 @@
+#!/bin/bash
+# Claude worker가 끝나거나 답을 기다리면 상태와 마지막 보고를 출력한다: wait-claude ID
+# 이미 알린 상태는 다시 알리지 않는다.
+[ $# -eq 1 ] || { sed -n '2,3p' "$0"; exit 2; }
+seen=${TMPDIR:-/tmp}/rex-coordinate-$1 fails=0
+while [ $fails -lt 10 ]; do
+  if row=$(claude agents --json --all | jq -er --arg id "$1" '.[] | select(.id == $id) | "\(.state) \(.sessionId) \(.waitingFor // "-")"'); then
+    fails=0
+    read -r state session waiting <<<"$row"
+    if [ "$state" != working ]; then
+      log=$(ls ~/.claude/projects/*/"$session".jsonl)
+      mark=$(jq -r 'select(.type == "user" or .type == "assistant") | .uuid' "$log" | tail -1)
+      if [ "$mark" != "$(cat "$seen" 2>/dev/null)" ]; then
+        echo "$mark" >"$seen"
+        echo "state=$state waiting=$waiting"
+        jq -rs '[.[] | select(.type == "assistant") | .message.content[] | select(.type == "text" or .type == "tool_use") | .text // "\(.name) \(.input)"] | last' "$log"
+        exit
+      fi
+    fi
+  else
+    fails=$((fails + 1))
+  fi
+  sleep 3
+done
+echo "worker $1를 찾지 못했습니다" >&2; exit 1

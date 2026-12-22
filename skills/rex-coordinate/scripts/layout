@@ -1,0 +1,17 @@
+#!/bin/bash
+# worker pane의 배치를 바꾸고 사용자가 보던 포커스를 되돌린다.
+#   layout side BLOCK...    lead 오른쪽에 위에서 아래로 놓는다
+#   layout tab BLOCK NAME   NAME이라는 탭으로 되돌린다
+set -euo pipefail
+before=$(rex window ls --json | jq -r '.active_window_id as $a | .windows[] | select(.window_id == $a) | .focused_block_id')
+case ${1:-} in
+  side)
+    shift; anchor=$REX_BLOCK direction=right
+    for block; do rex move "$block" $direction "$anchor"; anchor=$block direction=below; done ;;
+  tab)
+    tmp=$(rex window new "$3" --focus=false --json | jq -r '.block_ids[0]')
+    rex move "$2" right "$tmp"; rex block close "$tmp" ;;
+  *) sed -n '2,4p' "$0"; exit 2 ;;
+esac
+rex focus "$REX_BLOCK"
+case " $* " in *" $before "*) ;; *) rex focus "$before" ;; esac

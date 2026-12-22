@@ -1,0 +1,37 @@
+#!/bin/bash
+# Codex worker를 Rex 탭에서 실행하고 끝날 때까지 기다린 뒤 결과를 출력한다.
+#   codex-worker NAME DIR MODEL EFFORT SANDBOX BRIEF_FILE [SESSION_ID]
+#     SANDBOX: read-only 또는 workspace-write
+#     SESSION_ID를 주면 그 대화에 이어서 지시한다
+set -euo pipefail
+
+# 탭 안에서 실행되는 부분. Codex는 Rex에 상태를 보고하지 않아 대신 보고한다.
+if [ "${1:-}" = --in-tab ]; then
+  shift
+  report() { printf '\033]7501;state=%s:app=codex\033\\' "$1"; }
+  report working
+  code=0; "$@" </dev/null || code=$?
+  if [ $code -eq 0 ]; then report done; else report error; fi
+  exit $code
+fi
+
+[ $# -ge 6 ] || { sed -n '2,5p' "$0"; exit 2; }
+name=$1 model=$3 effort=$4 sandbox=$5 session=${7:-}
+dir=$(cd "$2" && pwd)
+brief=$(cat "$6")
+self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
+result=$(mktemp "${TMPDIR:-/tmp}/codex-worker.XXXXXX")
+
+cmd=(codex exec --skip-git-repo-check -C "$dir" -m "$model" -c "model_reasoning_effort=$effort" -s "$sandbox" -o "$result")
+[ -z "$session" ] || cmd+=(resume "$session")
+
+block=$(rex window new "$name" -c "$dir" --keep-open --focus=false --json -- "$self" --in-tab "${cmd[@]}" -- "$brief" |
+  jq -r '.block_ids[0]')
+echo "block=$block"
+
+code=0; rex wait "$block" || code=$?
+echo "exit=$code"
+echo "session=$(rex capture -b "$block" --trim --unwrap | sed -n 's/^session id: //p' | head -1)"
+echo "result=$result"
+cat "$result"
+exit $code
