@@ -1,8 +1,9 @@
 #!/bin/bash
 # Claude worker가 끝나거나 답을 기다리면 상태와 마지막 보고를 출력한다: wait-claude ID
 # 이미 알린 상태는 다시 알리지 않는다.
-[ $# -eq 1 ] || { sed -n '2,3p' "$0"; exit 2; }
-seen=${TMPDIR:-/tmp}/rex-coordinate-$1 fails=0
+[[ $# -eq 1 && $1 =~ ^[A-Za-z0-9-]+$ ]] || { sed -n '2,3p' "$0"; exit 2; }
+cache=~/.cache/rex-coordinate; mkdir -p -m 700 "$cache"
+seen=$cache/$1 fails=0
 while [ $fails -lt 10 ]; do
   if row=$(claude agents --json --all | jq -er --arg id "$1" '.[] | select(.id == $id) | "\(.state) \(.sessionId) \(.waitingFor // "-")"'); then
     fails=0

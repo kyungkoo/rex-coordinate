@@ -115,5 +115,5 @@ S/layout tab BLOCK "NAME"        # 다시 탭으로
 결과를 보고한 뒤 정리해도 되는지 묻고, 이 세션에서 띄운 worker만 정리한다.
 
 - 탭은 `rex block close BLOCK`으로 닫는다.
-- Claude worker는 `claude stop ID`로 끝낸다. 목록에서도 지우려면 `claude rm ID`를 쓴다.
+- Claude worker는 `claude stop ID`로 끝낸다. 목록에서도 지우려면 `claude rm ID`를 쓴다. 그다음 `rm -f ~/.cache/rex-coordinate/ID`로 알림 기록을 지운다.
 - `claude rm`은 worker의 워크트리도 지운다. 커밋하지 않았거나 옮기지 않은 변경이 있으면 실행하지 않고 먼저 알린다.
