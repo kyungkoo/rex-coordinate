@@ -16,7 +16,19 @@ jobs:
       - name: Check bash syntax
         run: bash -n skills/rex-coordinate/scripts/codex-worker skills/rex-coordinate/scripts/layout skills/rex-coordinate/scripts/wait-claude skills/rex-coordinate/scripts/workers tests/test_scripts.sh
       - name: Run shellcheck
-        run: shellcheck skills/rex-coordinate/scripts/codex-worker skills/rex-coordinate/scripts/layout skills/rex-coordinate/scripts/wait-claude skills/rex-coordinate/scripts/workers tests/test_scripts.sh
+        run: |
+          set -o pipefail
+          shellcheck --format=gcc \
+            skills/rex-coordinate/scripts/codex-worker \
+            skills/rex-coordinate/scripts/layout \
+            skills/rex-coordinate/scripts/wait-claude \
+            skills/rex-coordinate/scripts/workers \
+            tests/test_scripts.sh | awk -F: '{
+              file=$1; line=$2; col=$3;
+              msg=substr($0, length($1)+length($2)+length($3)+4);
+              sub(/^ /, "", msg);
+              printf "::error file=%s,line=%s,col=%s::%s\n", file, line, col, msg
+            }'
 
   test:
     strategy:

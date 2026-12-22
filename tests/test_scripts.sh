@@ -2,6 +2,7 @@
 # Mock-based automated tests for rex-coordinate scripts.
 # Test functions are invoked indirectly by name via run_test.
 # shellcheck disable=SC2317,SC2329
+
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
