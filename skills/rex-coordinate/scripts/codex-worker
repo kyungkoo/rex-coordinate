@@ -1,11 +1,11 @@
 #!/bin/bash
-# Codex worker를 Rex 탭에서 실행하고 끝날 때까지 기다린 뒤 결과를 출력한다.
+# Run a Codex worker in a Rex tab, wait for it to finish, and print the result.
 #   codex-worker NAME DIR MODEL EFFORT SANDBOX BRIEF_FILE [SESSION_ID]
-#     SANDBOX: read-only 또는 workspace-write
-#     SESSION_ID를 주면 그 대화에 이어서 지시한다
+#     SANDBOX: read-only or workspace-write
+#     SESSION_ID: continue that conversation
 set -euo pipefail
 
-# 탭 안에서 실행되는 부분. Codex는 Rex에 상태를 보고하지 않아 대신 보고한다.
+# This part runs inside the tab. Codex does not report its state to Rex, so report it here.
 if [ "${1:-}" = --in-tab ]; then
   shift
   report() { printf '\033]7501;state=%s:app=codex\033\\' "$1"; }
@@ -15,7 +15,7 @@ if [ "${1:-}" = --in-tab ]; then
   exit $code
 fi
 
-: "${REX_BLOCK:?Rex 터미널 안에서만 쓸 수 있습니다}"
+: "${REX_BLOCK:?rex-coordinate only works inside the Rex terminal}"
 [ $# -ge 6 ] || { sed -n '2,5p' "$0"; exit 2; }
 name=$1 model=$3 effort=$4 sandbox=$5 session=${7:-}
 dir=$(cd "$2" && pwd)

@@ -1,9 +1,9 @@
 #!/bin/bash
-# worker pane의 배치를 바꾸고 사용자가 보던 포커스를 되돌린다.
-#   layout side BLOCK...    lead 오른쪽에 위에서 아래로 놓는다
-#   layout tab BLOCK NAME   NAME이라는 탭으로 되돌린다
+# Move worker panes, then restore the user's focus.
+#   layout side BLOCK...    to the right of the lead, top to bottom
+#   layout tab BLOCK NAME   back to a tab called NAME
 set -euo pipefail
-: "${REX_BLOCK:?Rex 터미널 안에서만 쓸 수 있습니다}"
+: "${REX_BLOCK:?rex-coordinate only works inside the Rex terminal}"
 before=$(rex window ls --json | jq -r '.active_window_id as $a | .windows[] | select(.window_id == $a) | .focused_block_id')
 case ${1:-} in
   side)
