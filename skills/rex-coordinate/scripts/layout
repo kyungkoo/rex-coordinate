@@ -1,18 +1,76 @@
 #!/bin/bash
 # Move worker panes, then restore the user's focus.
-#   layout side BLOCK...    to the right of the lead, top to bottom
-#   layout tab BLOCK NAME   back to a tab called NAME
+#   layout side BLOCK...                  to the right of the lead, top to bottom
+#   layout tab BLOCK NAME [BLOCK NAME...] back to tabs with the given names
 set -euo pipefail
 : "${REX_BLOCK:?rex-coordinate only works inside the Rex terminal}"
-before=$(rex window ls --json | jq -r '.active_window_id as $a | .windows[] | select(.window_id == $a) | .focused_block_id')
-case ${1:-} in
+usage() { sed -n '2,4p' "$0"; exit 2; }
+
+mode=${1:-}
+case "$mode" in
   side)
-    shift; anchor=$REX_BLOCK direction=right
-    for block; do rex move "$block" $direction "$anchor"; anchor=$block direction=below; done ;;
+    if [ $# -lt 2 ]; then
+      usage
+    fi
+    shift
+    for block in "$@"; do
+      [ -n "$block" ] || usage
+    done
+    ;;
   tab)
-    tmp=$(rex window new "$3" --focus=false --json | jq -r '.block_ids[0]')
-    rex move "$2" right "$tmp"; rex block close "$tmp" ;;
-  *) sed -n '2,4p' "$0"; exit 2 ;;
+    if [ $# -lt 3 ] || [ $(( ($# - 1) % 2 )) -ne 0 ]; then
+      usage
+    fi
+    shift
+    for arg in "$@"; do
+      [ -n "$arg" ] || usage
+    done
+    ;;
+  *) usage ;;
 esac
-rex focus "$REX_BLOCK"
-case " $* " in *" $before "*) ;; *) rex focus "$before" ;; esac
+
+# shellcheck disable=SC2016
+before=$(rex window ls --json | jq -r '.active_window_id as $a | (.windows[] | select(.window_id == $a) | .focused_block_id) // empty')
+moved=()
+
+restore_focus() {
+  if [ "${#moved[@]}" -eq 0 ]; then
+    return 0
+  fi
+  rex focus "$REX_BLOCK" >/dev/null 2>&1 || true
+  if [ -n "$before" ] && [ "$before" != "$REX_BLOCK" ]; then
+    local m
+    for m in "${moved[@]}"; do
+      if [ "$m" = "$before" ]; then
+        return 0
+      fi
+    done
+    rex focus "$before" >/dev/null 2>&1 || true
+  fi
+}
+trap restore_focus EXIT
+
+case "$mode" in
+  side)
+    anchor=$REX_BLOCK direction=right
+    for block in "$@"; do
+      rex move "$block" "$direction" "$anchor"
+      moved+=("$block")
+      anchor=$block direction=below
+    done
+    ;;
+  tab)
+    while [ $# -ge 2 ]; do
+      block=$1 name=$2
+      shift 2
+      tmp=$(rex window new "$name" --focus=false --json | jq -r '.block_ids[0] // empty')
+      [ -n "$tmp" ] || { echo "failed to create tab: $name" >&2; exit 1; }
+      if ! rex move "$block" right "$tmp"; then
+        rex block close "$tmp" >/dev/null 2>&1 || true
+        exit 1
+      fi
+      rex block close "$tmp"
+      moved+=("$block")
+    done
+    ;;
+esac
