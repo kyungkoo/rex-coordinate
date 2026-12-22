@@ -51,8 +51,8 @@ You can also call it directly with `/rex-coordinate`.
 
 - Closing a Claude worker's tab does not stop it. Closing a Codex worker's tab does.
 - Claude workers use your normal permission settings. Approve or answer in the worker's own tab.
-- Codex workers are read-only unless the lead gives them a worktree to edit. They take follow-ups only after they finish.
-- Claude Code asks you to trust a folder the first time. Workers cannot start there until you do.
+- Codex workers are read-only unless the lead gives them a worktree to edit. Follow-ups continue in the same tab. If the worker is busy, it handles them after its current answer. You can also type in the tab yourself.
+- Claude Code and Codex ask you to trust a folder the first time. A worker does not start work there until you do.
 - Each worker uses your own Claude or Codex plan.
 
 ## How it works
@@ -62,7 +62,7 @@ Claude workers are Claude Code background sessions, and the tabs are views attac
 | Script | Job |
 |---|---|
 | `wait-claude` | Waits until a Claude worker finishes or needs an answer |
-| `codex-worker` | Runs `codex exec` in a tab, reports its state to Rex, and returns the result |
+| `codex-worker` | Runs interactive Codex in a tab, sends follow-ups, and waits for each answer |
 | `layout` | Moves workers between tabs and panes, then restores your focus |
 
 ## License

@@ -1,38 +1,70 @@
 #!/bin/bash
-# Run a Codex worker in a Rex tab, wait for it to finish, and print the result.
-#   codex-worker NAME DIR MODEL EFFORT SANDBOX BRIEF_FILE [SESSION_ID]
+# Run an interactive Codex worker in a Rex tab, wait for its answer, and print it.
+#   codex-worker start NAME DIR MODEL EFFORT SANDBOX BRIEF_FILE [SESSION_ID]
 #     SANDBOX: read-only or workspace-write
-#     SESSION_ID: continue that conversation
+#     SESSION_ID: reopen that conversation in a new tab
+#   codex-worker send BLOCK SESSION_ID MESSAGE_FILE
+#     Follow up in the open tab. If the worker is busy, it answers after the current turn.
+#   codex-worker wait BLOCK TAG
+#     Keep waiting after the user answers a startup question (state=not-started prints the TAG).
 set -euo pipefail
 
-# This part runs inside the tab. Codex does not report its state to Rex, so report it here.
-if [ "${1:-}" = --in-tab ]; then
-  shift
-  report() { printf '\033]7501;state=%s:app=codex\033\\' "$1"; }
-  report working
-  code=0; "$@" </dev/null || code=$?
-  if [ $code -eq 0 ]; then report done; else report error; fi
-  exit $code
-fi
-
 : "${REX_BLOCK:?rex-coordinate only works inside the Rex terminal}"
-[ $# -ge 6 ] || { sed -n '2,5p' "$0"; exit 2; }
-name=$1 model=$3 effort=$4 sandbox=$5 session=${7:-}
-dir=$(cd "$2" && pwd)
-brief=$(cat "$6")
-self=$(cd "$(dirname "$0")" && pwd)/$(basename "$0")
-result=$(mktemp "${TMPDIR:-/tmp}/codex-worker.XXXXXX")
+usage() { sed -n '2,9p' "$0"; exit 2; }
+sessions=${CODEX_HOME:-$HOME/.codex}/sessions
+tag=$(uuidgen)   # finds this message, and so its turn, in the session log
 
-cmd=(codex exec --skip-git-repo-check -C "$dir" -m "$model" -c "model_reasoning_effort=$effort" -s "$sandbox" -o "$result")
-[ -z "$session" ] || cmd+=(resume "$session")
-
-block=$(rex window new "$name" -c "$dir" --keep-open --focus=false --json -- "$self" --in-tab "${cmd[@]}" -- "$brief" |
-  jq -r '.block_ids[0]')
+case "${1:-}" in
+start)
+  [ $# -ge 7 ] || usage
+  name=$2 model=$4 effort=$5 sandbox=$6 session=${8:-}
+  dir=$(cd "$3" && pwd)
+  text="$(cat "$7")"$'\n\n'"[rex-coordinate message $tag]"
+  cmd=(codex)
+  [ -z "$session" ] || cmd+=(resume "$session")
+  # Without --no-daemon, commands run in a shared server: they see another tab's REX_BLOCK
+  # and keep running after this tab is closed.
+  cmd+=(--no-daemon -C "$dir" -m "$model" -c "model_reasoning_effort=$effort" -c check_for_update_on_startup=false
+    -s "$sandbox" -a never)
+  block=$(rex window new "$name" -c "$dir" --keep-open --focus=false --json -- "${cmd[@]}" -- "$text" |
+    jq -r '.block_ids[0]')
+  ;;
+send)
+  [ $# -eq 4 ] || usage
+  block=$2 session=$3
+  text="$(cat "$4")"$'\n\n'"[rex-coordinate message $tag]"
+  rex block inspect "$block" >/dev/null || { echo "tab is closed: reopen the session with start" >&2; exit 1; }
+  # Codex does not deliver queued messages after the user interrupts a turn.
+  last=$(find "$sessions" -name "*$session.jsonl" -exec grep -hE '"type":"(task_started|task_complete|turn_aborted)"' {} + |
+    jq -r 'select(.type == "event_msg") | .payload.type' 2>/dev/null | tail -1) || true
+  [ "$last" != turn_aborted ] || { echo "worker was interrupted: close the tab and reopen the session with start" >&2; exit 1; }
+  codex queue --thread "$session" --message="$text" >/dev/null
+  ;;
+wait)
+  [ $# -eq 3 ] || usage
+  block=$2 tag=$3
+  ;;
+*) usage ;;
+esac
 echo "block=$block"
 
-code=0; rex wait "$block" || code=$?
-echo "exit=$code"
-echo "session=$(rex capture -b "$block" --trim --unwrap | sed -n 's/^session id: //p' | head -1)"
-echo "result=$result"
-cat "$result"
-exit $code
+log='' turn='' tries=0
+while :; do
+  # A timeout means Codex is still running. Anything else means it exited or the tab was closed.
+  alive=0; [[ $(rex wait --for 2s "$block" 2>&1) != *"timed out"* ]] || alive=1
+  [ -n "$log" ] || log=$(find "$sessions" -name "*${session:-}.jsonl" -mmin -60 -exec grep -lF "$tag" {} + | head -1) || true
+  if [ -n "$log" ] && [ -z "$turn" ]; then
+    turn=$(grep -F "$tag" "$log" | jq -r 'select(.payload.item.type? == "UserMessage") | .payload.turn_id' 2>/dev/null | head -1) || true
+    [ -z "$turn" ] || echo "session=$(head -1 "$log" | jq -r .payload.id)"
+  fi
+  if [ -n "$turn" ]; then
+    end=$(grep -F "$turn" "$log" | jq -c 'select(.payload.type == "task_complete" or .payload.type == "turn_aborted") | .payload' 2>/dev/null | head -1) || true
+    if [ -n "$end" ]; then
+      jq -r 'if .type == "task_complete" then "state=done\n\(.last_agent_message // "")" else "state=interrupted" end' <<<"$end"
+      exit
+    fi
+  elif [ "$1" = start ] && [ $((tries += 1)) -ge 30 ]; then
+    echo "tag=$tag"; echo "state=not-started"; rex capture -b "$block" --trim; exit 1
+  fi
+  [ $alive = 1 ] || { echo "state=closed"; exit 1; }
+done

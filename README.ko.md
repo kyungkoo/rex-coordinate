@@ -51,8 +51,8 @@ ln -s "$PWD/skills/rex-coordinate" ~/.claude/skills/rex-coordinate
 
 - Claude worker는 탭을 닫아도 계속 실행됩니다. Codex worker는 탭을 닫으면 끝납니다.
 - Claude worker는 평소의 권한 설정을 그대로 씁니다. 승인과 답변은 그 worker의 탭에서 합니다.
-- Codex worker는 읽기 전용이 기본이고, lead가 수정할 워크트리를 만들어 줄 때만 파일을 고칩니다. 추가 지시는 작업이 끝난 뒤에 할 수 있습니다.
-- Claude Code는 처음 쓰는 폴더를 신뢰할지 묻습니다. 승인하기 전에는 그 폴더에서 worker를 띄울 수 없습니다.
+- Codex worker는 읽기 전용이 기본이고, lead가 수정할 워크트리를 만들어 줄 때만 파일을 고칩니다. 추가 지시는 같은 탭에서 이어지고, 작업 중에 보내면 하던 답변을 마친 뒤 처리합니다. 탭에 직접 입력해도 됩니다.
+- Claude Code와 Codex는 처음 쓰는 폴더를 신뢰할지 묻습니다. 승인하기 전에는 worker가 그 폴더에서 작업을 시작하지 않습니다.
 - worker는 사용자의 Claude와 Codex 요금제 사용량을 씁니다.
 
 ## 동작 방식
@@ -62,7 +62,7 @@ Claude worker는 Claude Code의 백그라운드 세션이고, 탭은 그 세션�
 | 스크립트 | 하는 일 |
 |---|---|
 | `wait-claude` | Claude worker가 끝나거나 답을 기다릴 때까지 기다립니다 |
-| `codex-worker` | 탭에서 `codex exec`를 실행하고, 상태를 Rex에 알리고, 결과를 돌려줍니다 |
+| `codex-worker` | 탭에서 대화형 Codex를 띄우고, 추가 지시를 보내고, 답변을 기다려 돌려줍니다 |
 | `layout` | worker를 탭과 pane 사이에서 옮긴 뒤 보던 포커스를 되돌립니다 |
 
 ## 라이선스

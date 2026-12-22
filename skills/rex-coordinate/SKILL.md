@@ -75,18 +75,26 @@ S/wait-claude ID
 
 ## 5. Codex worker
 
-Run it as a **background Bash** command. When Codex finishes, it prints the result and the lead wakes up.
+The worker is an interactive Codex session, so the user can also type in its tab. Run every command below as a **background Bash** command. When Codex answers, it prints the result and the lead wakes up.
 
 ```sh
-S/codex-worker "Login review (Codex)" "$dir" MODEL EFFORT read-only "$brief_file"
+S/codex-worker start "Login review (Codex)" "$dir" MODEL EFFORT read-only "$brief_file"
+S/codex-worker send BLOCK SESSION_ID "$message_file"
 ```
 
-- It prints `block=` as soon as it starts, and `exit=`, `session=`, `result=` and the report when it ends. To move the tab while it runs, read `block=` from the background command's output file.
-- To continue the same conversation, add the `session=` value as the last argument. This opens a new tab, so close the old one.
-- If `exit=` is not 0, read the error left in the tab with `rex capture -b BLOCK --trim`.
-- You cannot send follow-ups while it runs. Closing the tab ends the work.
-- The default is `read-only`. For edits, create a worktree first, pass its path as `$dir`, and use `workspace-write`. The lead commits.
-- If the user wants to continue the conversation directly, open `codex resume SESSION_ID` in a tab.
+`start` opens the tab and prints `block=` right away, then `session=`. `send` follows up in the same tab and conversation. If the worker is busy, it answers after the current turn. To read `block=` and `session=` while it runs, read the background command's output file.
+
+| Output | What to do |
+|---|---|
+| `state=done` | Read the printed report and check the result (section 6) |
+| `state=interrupted` | The user stopped the turn in the tab. Ask the user how to go on. `send` does not work until the session is reopened |
+| `state=not-started` | Codex did not start within a minute. The tab's screen is printed. If it asks to trust the folder, do not answer it yourself: tell the user which tab to approve in, and run `S/codex-worker wait BLOCK TAG` in the background with the printed `tag=` |
+| `state=closed` | Codex exited or the tab was closed, which also ends the work |
+
+- To reopen a closed or interrupted session, close its tab if it is still open, then run `start` with the session ID as the last argument. The conversation is kept.
+- Only answers to `start` and `send` are reported. If the user talks to the worker in the tab, read the tab with `rex capture -b BLOCK --trim`.
+- Codex never asks for approval: commands the sandbox blocks fail. The default is `read-only`. For edits, create a worktree first, pass its path as `$dir`, and use `workspace-write`. The lead commits.
+- Do not start or resume a worker with plain `codex`. It uses a server shared by all Codex sessions, so commands see another tab's `REX_BLOCK` and keep running after the tab is closed. The script passes `--no-daemon` to avoid this.
 
 ## 6. Check and report
 
@@ -114,6 +122,6 @@ Plain `rex move` moves the focus to the moved pane. `layout` restores the tab an
 
 After reporting, ask whether to clean up, and clean up only workers this session started.
 
-- Close a tab with `rex block close BLOCK`.
+- Close a tab with `rex block close BLOCK`. This also ends a Codex worker, which stays open until then.
 - End a Claude worker with `claude stop ID`. To remove it from the list too, run `claude rm ID`, then delete its notice record with `rm -f ~/.cache/rex-coordinate/ID`.
 - `claude rm` also deletes the worker's worktree. If it holds changes that are not committed or not moved elsewhere, do not run it; tell the user first.
