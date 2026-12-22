@@ -1,5 +1,7 @@
 #!/bin/bash
 # Mock-based automated tests for rex-coordinate scripts.
+# Test functions are invoked indirectly by name via run_test.
+# shellcheck disable=SC2317,SC2329
 set -euo pipefail
 
 repo_root=$(cd "$(dirname "$0")/.." && pwd)
@@ -202,14 +204,18 @@ assert_not_contains() {
 }
 
 run_test() {
-  local name=$1
+  local name=$1 rc
   shift
-  if (
+  set +e
+  (
     set -euo pipefail
     trap teardown_env EXIT
     setup_env
     "$@"
-  ); then
+  )
+  rc=$?
+  set -e
+  if [ "$rc" -eq 0 ]; then
     echo "PASS: $name"
     pass=$((pass + 1))
   else
@@ -222,7 +228,7 @@ run_test() {
 
 test_wait_claude_requires_rex_block() {
   local rc=0
-  (unset REX_BLOCK; "$scripts_dir/wait-claude" abc-123) >/dev/null 2>&1 || rc=$?
+  env -u REX_BLOCK "$scripts_dir/wait-claude" abc-123 >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ]
 }
 
@@ -313,7 +319,7 @@ EOF
 }
 
 test_wait_claude_empty_state_and_waiting_newlines() {
-  echo '[{"id":"w-e","state":"","sessionId":"sess-e","waitingFor":"line1\nline2\tmore"}]' >"$MOCK_DIR/claude_agents.json"
+  printf '%s\n' '[{"id":"w-e","state":"","sessionId":"sess-e","waitingFor":"line1\nline2\tmore"}]' >"$MOCK_DIR/claude_agents.json"
   local out
   out=$("$scripts_dir/wait-claude" w-e)
   assert_eq "state=unknown waiting=line1 line2 more" "$out" "empty state does not shift columns"
@@ -324,7 +330,7 @@ test_wait_claude_blocked_to_stopped_without_new_log() {
   cat >"$log" <<'EOF'
 {"type":"assistant","uuid":"a1","message":{"content":[{"type":"tool_use","name":"Bash","input":{"cmd":"ls"}}]}}
 EOF
-  echo '[{"id":"w-1","state":"blocked","sessionId":"sess-1","waitingFor":"permission prompt\there"}]' >"$MOCK_DIR/claude_agents.json"
+  printf '%s\n' '[{"id":"w-1","state":"blocked","sessionId":"sess-1","waitingFor":"permission prompt\there"}]' >"$MOCK_DIR/claude_agents.json"
 
   local out
   out=$("$scripts_dir/wait-claude" w-1)
@@ -376,7 +382,7 @@ test_codex_requires_rex_block_and_valid_args() {
   local brief="$work/brief.txt"
   echo "hello" >"$brief"
   local rc=0
-  (unset REX_BLOCK; "$scripts_dir/codex-worker" start "n" "$work/project" m low read-only "$brief") >/dev/null 2>&1 || rc=$?
+  env -u REX_BLOCK "$scripts_dir/codex-worker" start "n" "$work/project" m low read-only "$brief" >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ]
 
   rc=0
@@ -602,7 +608,8 @@ test_codex_closed_precedence_and_capture() {
   touch "$MOCK_DIR/rex_inspect_fail"
   echo "blk-31" >"$MOCK_DIR/rex_new_id"
   {
-    for _ in $(seq 1 29); do echo "timed out"; done
+    local i
+    for ((i = 0; i < 29; i++)); do echo "timed out"; done
     echo "done"
   } >"$MOCK_DIR/rex_wait_seq"
   rc=0
@@ -617,7 +624,7 @@ test_codex_closed_precedence_and_capture() {
 
 test_layout_validation_and_side_focus() {
   local rc=0
-  (unset REX_BLOCK; "$scripts_dir/layout" side b1) >/dev/null 2>&1 || rc=$?
+  env -u REX_BLOCK "$scripts_dir/layout" side b1 >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ]
 
   rc=0
@@ -696,7 +703,7 @@ test_layout_tab_multi_quoting_and_partial_failure() {
 
 test_workers_registry() {
   local rc=0
-  (unset REX_BLOCK; "$scripts_dir/workers" list) >/dev/null 2>&1 || rc=$?
+  env -u REX_BLOCK "$scripts_dir/workers" list >/dev/null 2>&1 || rc=$?
   [ "$rc" -ne 0 ]
 
   for bad in ".." "." "../bad" "has space"; do

@@ -66,8 +66,8 @@ case "$mode" in
     fi
     acquire_lock
     tmp=$(mktemp "$cache/lead.XXXXXX")
-    # shellcheck disable=SC2016
     if [ -f "$reg" ]; then
+      # shellcheck disable=SC2016
       jq -c --arg t "$type" --arg k "$key" --arg b "$block" \
         'select(.block != $b and (($k == "-") or (.type != $t) or (.key != $k)))' "$reg" >"$tmp"
     fi
