@@ -1,0 +1,38 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check bash syntax
+        run: bash -n skills/rex-coordinate/scripts/codex-worker skills/rex-coordinate/scripts/layout skills/rex-coordinate/scripts/wait-claude skills/rex-coordinate/scripts/workers tests/test_scripts.sh
+      - name: Run shellcheck
+        run: shellcheck skills/rex-coordinate/scripts/codex-worker skills/rex-coordinate/scripts/layout skills/rex-coordinate/scripts/wait-claude skills/rex-coordinate/scripts/workers tests/test_scripts.sh
+
+  test:
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            bash: bash
+          - os: macos-latest
+            bash: /bin/bash
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check bash syntax
+        run: ${{ matrix.bash }} -n skills/rex-coordinate/scripts/codex-worker skills/rex-coordinate/scripts/layout skills/rex-coordinate/scripts/wait-claude skills/rex-coordinate/scripts/workers tests/test_scripts.sh
+      - name: Ensure jq is installed
+        if: runner.os == 'macOS'
+        run: command -v jq >/dev/null || brew install jq
+      - name: Run mock tests
+        run: ${{ matrix.bash }} tests/test_scripts.sh
