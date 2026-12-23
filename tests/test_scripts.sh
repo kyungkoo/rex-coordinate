@@ -119,6 +119,7 @@ case "$cmd" in
         exit 0
         ;;
       close)
+        [ ! -f "$MOCK_DIR/rex_close_fail" ] || exit 1
         exit 0
         ;;
     esac
@@ -317,6 +318,58 @@ EOF
   local out
   out=$("$scripts_dir/wait-claude" w-t)
   assert_contains "Recovered reply" "$out" "retries torn JSONL instead of committing seen"
+}
+
+test_wait_claude_bounded_log_errors() {
+  local log="$CLAUDE_CONFIG_DIR/projects/proj1/sess.jsonl" seen="$HOME/.cache/rex-coordinate/w"
+  local out rc kind
+  echo '[{"id":"w","state":"done","sessionId":"sess"}]' >"$MOCK_DIR/claude_agents.json"
+  echo '{"type":"assistant","uuid":"a","message":{"content":"first"}}' >"$log"
+  "$scripts_dir/wait-claude" w >/dev/null
+  cp "$seen" "$work/original"
+  # Force a finite test even if the retry limit regresses.
+  touch "$MOCK_DIR/claude_agents_seq"
+  local i
+  for ((i = 1; i <= 10; i++)); do
+    cp "$MOCK_DIR/claude_agents.json" "$MOCK_DIR/claude_agents_${i}.json"
+  done
+  echo '[]' >"$MOCK_DIR/claude_agents.json"
+  for kind in missing empty corrupt; do
+    case $kind in
+      missing) rm -f "$log" ;;
+      empty) : >"$log" ;;
+      corrupt) echo '{' >"$log" ;;
+    esac
+    echo 0 >"$MOCK_DIR/claude_idx"
+    rc=0
+    out=$("$scripts_dir/wait-claude" w 2>&1) || rc=$?
+    assert_eq 1 "$rc" "$kind log must fail"
+    assert_eq 10 "$(cat "$MOCK_DIR/claude_idx")" "$kind log has bounded retries"
+    assert_contains "session log" "$out" "$kind log returns a diagnostic"
+    assert_not_contains "state=done" "$out" "no false success"
+    cmp "$work/original" "$seen"
+  done
+  rm -f "$MOCK_DIR/claude_agents_seq"
+  cp "$MOCK_DIR/claude_agents_1.json" "$MOCK_DIR/claude_agents.json"
+  echo '{"type":"assistant","uuid":"b","message":{"content":"recovered"}}' >"$log"
+  out=$("$scripts_dir/wait-claude" w)
+  assert_contains "recovered" "$out" "recovered log can still be reported"
+}
+
+test_wait_claude_late_log() {
+  cat >"$work/late.sh" <<'EOF'
+#!/bin/bash
+if [ -f "$MOCK_DIR/first" ]; then
+  echo '{"type":"assistant","message":{"content":"first line\nsecond line"}}' >"$CLAUDE_CONFIG_DIR/projects/proj1/sess.jsonl"
+fi
+touch "$MOCK_DIR/first"
+echo '[{"id":"w","state":"done","sessionId":"sess"}]'
+EOF
+  chmod +x "$work/late.sh"
+  export MOCK_CLAUDE_HOOK=$work/late.sh
+  local out
+  out=$("$scripts_dir/wait-claude" w)
+  assert_eq $'state=done waiting=-\nfirst line\nsecond line' "$out" "waits for complete response"
 }
 
 test_wait_claude_empty_state_and_waiting_newlines() {
@@ -591,6 +644,88 @@ EOF
   assert_contains "state=interrupted" "$out" "exits interrupted when busy turn aborts"
 }
 
+test_codex_send_abort_during_snapshot() {
+  local out
+  export MOCK_LOG="$CODEX_HOME/sessions/rollout-s.jsonl"
+  echo 'follow up' >"$work/msg"
+  echo '{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}' >"$MOCK_LOG"
+  # Append an abort just after the first read, before codex queue runs.
+  cat >"$work/bin/grep" <<'EOF'
+#!/bin/bash
+/usr/bin/grep "$@"
+rc=$?
+if [ "${!#}" = "$MOCK_LOG" ] && [ ! -f "$MOCK_DIR/codex.calls" ] && [ ! -f "$MOCK_DIR/injected" ]; then
+  touch "$MOCK_DIR/injected"
+  echo '{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t1"}}' >>"$MOCK_LOG"
+fi
+exit "$rc"
+EOF
+  chmod +x "$work/bin/grep"
+  printf 'timed out\nclosed\n' >"$MOCK_DIR/rex_wait_seq"
+  out=$("$scripts_dir/codex-worker" send blk s "$work/msg")
+  assert_contains "state=interrupted" "$out" "abort must not become part of the baseline"
+}
+
+test_codex_send_late_busy_log() {
+  local out
+  echo 'follow up' >"$work/msg"
+  cat >"$work/queue.sh" <<'EOF'
+#!/bin/bash
+echo '{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}' >"$CODEX_HOME/sessions/rollout-s.jsonl"
+EOF
+  cat >"$work/wait.sh" <<'EOF'
+#!/bin/bash
+[ ! -f "$MOCK_DIR/aborted" ] || exit 0
+touch "$MOCK_DIR/aborted"
+echo '{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t1"}}' >>"$CODEX_HOME/sessions/rollout-s.jsonl"
+echo "timed out"
+exit 124
+EOF
+  chmod +x "$work/queue.sh" "$work/wait.sh"
+  export MOCK_CODEX_HOOK=$work/queue.sh MOCK_WAIT_HOOK=$work/wait.sh
+  out=$("$scripts_dir/codex-worker" send blk s "$work/msg")
+  assert_contains "state=interrupted" "$out" "late busy log aborts even without the queued tag"
+}
+
+test_codex_send_unverifiable_abort() {
+  local out rc=0 i
+  echo 'follow up' >"$work/msg"
+  cat >"$work/queue.sh" <<'EOF'
+#!/bin/bash
+echo '{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"old"}}' >"$CODEX_HOME/sessions/rollout-s.jsonl"
+EOF
+  chmod +x "$work/queue.sh"
+  export MOCK_CODEX_HOOK=$work/queue.sh
+  {
+    for ((i = 0; i < 30; i++)); do echo "timed out"; done
+    echo "closed"
+  } >"$MOCK_DIR/rex_wait_seq"
+  out=$("$scripts_dir/codex-worker" send blk s "$work/msg" 2>&1) || rc=$?
+  assert_eq 1 "$rc" "reports undelivered message"
+  assert_contains "state=not-started" "$out" "bounds wait when abort age is unknown"
+  assert_not_contains "state=interrupted" "$out" "does not assume an old abort is new"
+}
+
+test_codex_send_long_busy_turn() {
+  local out
+  echo 'follow up' >"$work/msg"
+  echo '{"type":"event_msg","payload":{"type":"task_started","turn_id":"t1"}}' >"$CODEX_HOME/sessions/rollout-s.jsonl"
+  cat >"$work/wait.sh" <<'EOF'
+#!/bin/bash
+n=$(grep -c '^wait ' "$MOCK_DIR/rex.calls")
+if [ "$n" -eq 31 ]; then
+  echo '{"type":"event_msg","payload":{"type":"turn_aborted","turn_id":"t1"}}' >>"$CODEX_HOME/sessions/rollout-s.jsonl"
+fi
+[ "$n" -le 31 ] || exit 0
+echo "timed out"
+exit 124
+EOF
+  chmod +x "$work/wait.sh"
+  export MOCK_WAIT_HOOK=$work/wait.sh
+  out=$("$scripts_dir/codex-worker" send blk s "$work/msg")
+  assert_contains "state=interrupted" "$out" "do not time out while the previous turn is busy"
+}
+
 test_codex_closed_precedence_and_capture() {
   local brief="$work/brief.txt"
   echo "crash" >"$brief"
@@ -700,6 +835,15 @@ test_layout_tab_multi_quoting_and_partial_failure() {
   assert_eq $'focus lead-1\nfocus other' "$(grep '^focus ' "$MOCK_DIR/rex.calls")" "restores focus on partial failure"
 }
 
+test_layout_close_failure() {
+  touch "$MOCK_DIR/rex_close_fail"
+  echo '{"active_window_id":"w1","windows":[{"window_id":"w1","focused_block_id":"other"}]}' >"$MOCK_DIR/rex_window_ls.json"
+  local rc=0
+  "$scripts_dir/layout" tab b1 "Worker" || rc=$?
+  assert_eq 1 "$rc" "propagates close failure"
+  assert_eq $'focus lead-1\nfocus other' "$(grep '^focus ' "$MOCK_DIR/rex.calls")" "restores focus after move"
+}
+
 # --- workers registry tests ---
 
 test_workers_registry() {
@@ -757,6 +901,8 @@ test_workers_registry() {
   [ ! -d "$HOME/.cache/rex-coordinate/lead-${REX_BLOCK}.lock" ] || { echo "FAIL: lock left behind" >&2; return 1; }
 }
 
+run_test "wait-claude bounds log errors and preserves seen" test_wait_claude_bounded_log_errors
+run_test "wait-claude waits for delayed completion log" test_wait_claude_late_log
 run_test "wait-claude requires REX_BLOCK" test_wait_claude_requires_rex_block
 run_test "wait-claude invalid id" test_wait_claude_invalid_id
 run_test "wait-claude done and dedup" test_wait_claude_done_and_dedup
@@ -773,9 +919,14 @@ run_test "codex-worker start resume and missing sessions dir" test_codex_start_r
 run_test "codex-worker trust detection and wait leading-dash tag" test_codex_early_trust_detection_no_false_positive_and_wait_leading_dash
 run_test "codex-worker send happy path, rejections, and missing log" test_codex_send_happy_rejections_and_missing_log
 run_test "codex-worker send busy-turn abort race" test_codex_send_busy_turn_abort_race
+run_test "codex-worker abort during initial read" test_codex_send_abort_during_snapshot
+run_test "codex-worker late busy log" test_codex_send_late_busy_log
+run_test "codex-worker unknown abort age" test_codex_send_unverifiable_abort
+run_test "codex-worker long busy turn" test_codex_send_long_busy_turn
 run_test "codex-worker closed precedence and capture" test_codex_closed_precedence_and_capture
 run_test "layout validation and side focus" test_layout_validation_and_side_focus
 run_test "layout tab multi, quoting, and partial failure" test_layout_tab_multi_quoting_and_partial_failure
+run_test "layout restores focus when temporary block close fails" test_layout_close_failure
 run_test "workers registry" test_workers_registry
 
 echo "Summary: $pass passed, $fail failed"

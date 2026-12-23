@@ -13,7 +13,7 @@ set -euo pipefail
 usage() { sed -n '2,9p' "$0"; exit 2; }
 sessions=${CODEX_HOME:-$HOME/.codex}/sessions
 mode=${1:-}
-log='' turn='' tries=0 aborts_before=0 aborts_checked=0 tag=''
+log='' turn='' tries=0 aborts_before='' aborts_now='' last='' tag=''
 
 new_tag() {
   if command -v uuidgen >/dev/null 2>&1; then
@@ -25,12 +25,28 @@ new_tag() {
   fi
 }
 
-count_aborts() {
-  local n
-  n=$(grep -F 'turn_aborted' -- "$1" 2>/dev/null |
-    jq -c 'select(.type == "event_msg" and .payload.type == "turn_aborted")' 2>/dev/null |
-    wc -l || true)
-  echo $(( ${n:-0} ))
+read_queue_status() {
+  local status
+  aborts_now='' last=''
+  if [ ! -f "$log" ] && [ -d "$sessions" ]; then
+    # A queued message has no tag in the log until Codex delivers it.
+    log=$(find "$sessions" \( -name "${session}.jsonl" -o -name "*-${session}.jsonl" \) 2>/dev/null | head -1) || true
+  fi
+  [ -n "$log" ] || return 0
+  # Read both values in one pass so an interrupt cannot slip into the baseline
+  # after we check the last event. Ignore an unfinished final JSONL record.
+  # shellcheck disable=SC2016
+  status=$(
+    { grep -F -e task_started -e task_complete -e turn_aborted -- "$log" 2>/dev/null || [ "$?" -eq 1 ]; } |
+      jq -Rnr 'reduce (inputs | fromjson? | select(.type == "event_msg") | .payload.type) as $event
+        ({aborts: 0, last: "unknown"};
+         if $event == "turn_aborted" then .aborts += 1 | .last = $event
+         elif $event == "task_started" or $event == "task_complete" then .last = $event
+         else . end) | "\(.aborts) \(.last)"'
+  ) || return 0
+  read -r aborts_now last <<<"$status"
+  # If the log appeared late, its first snapshot may contain old interrupts.
+  [ -n "$aborts_before" ] || aborts_before=$aborts_now
 }
 
 case "$mode" in
@@ -70,18 +86,10 @@ send)
   tag=$(new_tag)
   text="$(cat "$4")"$'\n\n'"[rex-coordinate message $tag]"
   rex block inspect "$block" >/dev/null 2>&1 || { echo "tab is closed: reopen the session with start" >&2; exit 1; }
-  if [ -d "$sessions" ]; then
-    log=$(find "$sessions" \( -name "${session}.jsonl" -o -name "*-${session}.jsonl" \) 2>/dev/null | head -1) || true
-  fi
-  if [ -n "$log" ]; then
-    # Codex does not deliver queued messages after the user interrupts a turn.
-    last=$(grep -E '"type"[[:space:]]*:[[:space:]]*"(task_started|task_complete|turn_aborted)"' -- "$log" 2>/dev/null |
-      jq -r 'select(.type == "event_msg") | .payload.type' 2>/dev/null | tail -1 || true)
-    [ "$last" != turn_aborted ] || { echo "worker was interrupted: close the tab and reopen the session with start" >&2; exit 1; }
-    aborts_before=$(count_aborts "$log")
-    aborts_checked=1
-  fi
+  read_queue_status
+  [ "$last" != turn_aborted ] || { echo "worker was interrupted: close the tab and reopen the session with start" >&2; exit 1; }
   codex queue --thread "$session" --message="$text" >/dev/null
+  [ -n "$aborts_before" ] || read_queue_status
   ;;
 wait)
   [ $# -eq 3 ] || usage
@@ -96,7 +104,9 @@ while :; do
   # A timeout means Codex is still running. Anything else means it exited or the tab was closed.
   wait_out=$(rex wait --for 2s "$block" 2>&1) || true
   alive=0; [[ $wait_out != *"timed out"* ]] || alive=1
-  if [ -z "$log" ] && [ -d "$sessions" ]; then
+  if [ "$mode" = send ] && [ -z "$turn" ]; then
+    read_queue_status
+  elif [ -z "$log" ] && [ -d "$sessions" ]; then
     if [ -n "$session" ]; then
       log=$(find "$sessions" \( -name "${session}.jsonl" -o -name "*-${session}.jsonl" \) -mmin -60 -exec grep -lF -- "$tag" {} + 2>/dev/null | head -1) || true
     else
@@ -118,9 +128,8 @@ while :; do
       jq -r 'if .type == "task_complete" then "state=done\n\(.last_agent_message // "")" else "state=interrupted" end' <<<"$end"
       exit 0
     fi
-  elif [ "$mode" = send ] && [ "$aborts_checked" -eq 1 ] && [ -n "$log" ]; then
+  elif [ "$mode" = send ] && [ -n "$aborts_now" ]; then
     # If a busy turn is interrupted before our queued message starts, Codex never delivers it.
-    aborts_now=$(count_aborts "$log")
     if [ "$aborts_now" -gt "$aborts_before" ]; then
       echo "state=interrupted"
       exit 0
@@ -133,7 +142,21 @@ while :; do
     fi
     exit 1
   fi
-  if [ -z "$turn" ] && [ "$mode" = start ]; then
+  if [ -z "$turn" ] && [ "$mode" = send ]; then
+    # Allow an active turn to run indefinitely. Otherwise bound the wait when
+    # the log cannot tell us whether Codex will deliver the message.
+    if [ "$last" = task_started ]; then
+      tries=0
+    else
+      tries=$((tries + 1))
+      if [ "$tries" -ge 30 ]; then
+        echo "tag=$tag"
+        echo "state=not-started"
+        echo "cannot confirm queued message delivery: check the tab before resending. If interrupted, close the tab and reopen the session with start" >&2
+        exit 1
+      fi
+    fi
+  elif [ -z "$turn" ] && [ "$mode" = start ]; then
     tries=$((tries + 1))
     if [ "$tries" -ge 30 ]; then
       echo "tag=$tag"
@@ -142,8 +165,8 @@ while :; do
       exit 1
     elif [ "$tries" -ge 3 ]; then
       screen=$(rex capture -b "$block" --trim 2>/dev/null) || true
-      if printf '%s\n' "$screen" | grep -qiE 'trust (the contents of )?(this )?(directory|folder|workspace)' &&
-        printf '%s\n' "$screen" | grep -qiE 'yes, (continue|proceed|trust)|1\.[[:space:]]*yes|enter to (continue|confirm|select)'; then
+      if grep -qiE 'trust (the contents of )?(this )?(directory|folder|workspace)' <<<"$screen" &&
+        grep -qiE 'yes, (continue|proceed|trust)|1\.[[:space:]]*yes|enter to (continue|confirm|select)' <<<"$screen"; then
         echo "tag=$tag"
         echo "state=not-started"
         printf '%s\n' "$screen"

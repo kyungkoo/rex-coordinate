@@ -11,6 +11,24 @@ cache=$HOME/.cache/rex-coordinate
 chmod 700 "$cache"
 seen=$cache/$1
 fails=0
+log_fails=0
+
+# Read the marker and answer from the same snapshot, even if the log grows.
+read_reply() {
+  # shellcheck disable=SC2016
+  jq -rs '
+    [.[] | select(.type == "assistant")] |
+    (if length == 0 then "none"
+     else "\(length):\(last | (.uuid // .message.id // "seen"))"
+     end),
+    ([
+      .[] |
+      (.message.content | if type == "string" then [{type: "text", text: .}] elif type == "array" then . else [] end)[] |
+      objects | select(.type == "text" or .type == "tool_use") |
+      if .type == "text" then (.text // "") else "\(.name) \(.input)" end
+    ] | last // "")
+  ' "$1" 2>/dev/null
+}
 
 while [ "$fails" -lt 10 ]; do
   # shellcheck disable=SC2016
@@ -24,7 +42,9 @@ while [ "$fails" -lt 10 ]; do
   '); then
     fails=0
     IFS=$'\t' read -r state session waiting <<<"$row"
-    if [ "$state" != working ]; then
+    if [ "$state" = working ]; then
+      log_fails=0
+    else
       log=''
       if [ "$session" != "-" ] && [[ $session =~ ^[A-Za-z0-9_-]+$ ]]; then
         shopt -s nullglob
@@ -44,29 +64,31 @@ while [ "$fails" -lt 10 ]; do
       # and missing UUIDs still advance on new assistant records.
       mark=none
       msg=''
-      if [ -n "$log" ] && [ -f "$log" ]; then
-        if ! mark=$(jq -rs '
-          [.[] | select(.type == "assistant")] |
-          if length == 0 then "none"
-          else "\(length):\(last | (.uuid // .message.id // "seen"))"
-          end
-        ' "$log" 2>/dev/null); then
-          sleep 3
-          continue
-        fi
-        # Extract the message before updating $seen so a torn JSONL write retries.
-        if ! msg=$(jq -rs '
-          [
-            .[] | select(.type == "assistant") |
-            (.message.content | if type == "string" then [{type: "text", text: .}] elif type == "array" then . else [] end)[] |
-            objects | select(.type == "text" or .type == "tool_use") |
-            if .type == "text" then (.text // "") else "\(.name) \(.input)" end
-          ] | last // ""
-        ' "$log" 2>/dev/null); then
-          sleep 3
-          continue
+      problem=''
+      if [ -f "$log" ]; then
+        if reply=$(read_reply "$log"); then
+          mark=${reply%%$'\n'*}
+          if [[ $reply == *$'\n'* ]]; then
+            msg=${reply#*$'\n'}
+          fi
+        else
+          problem="cannot parse session log: $log"
         fi
       fi
+      # A terminal failure or a permission prompt may have no transcript.
+      if [ "$state" = "done" ] && [ -z "$msg" ] && [ -z "$problem" ]; then
+        problem="no assistant reply in session log (session=$session)"
+      fi
+      if [ -n "$problem" ]; then
+        log_fails=$((log_fails + 1))
+        if [ "$log_fails" -ge 10 ]; then
+          echo "worker $1: $problem after $log_fails attempts" >&2
+          exit 1
+        fi
+        sleep 3
+        continue
+      fi
+      log_fails=0
       key="${state}"$'\n'"${waiting}"$'\n'"${mark}"
       prev=''
       [ ! -f "$seen" ] || prev=$(cat "$seen")
@@ -75,7 +97,7 @@ while [ "$fails" -lt 10 ]; do
         printf '%s\n' "$key" >"$tmp_seen"
         mv "$tmp_seen" "$seen"
         printf 'state=%s waiting=%s\n' "$state" "$waiting"
-        if [ -n "$log" ] && [ -f "$log" ]; then
+        if [ -n "$msg" ]; then
           printf '%s\n' "$msg"
         fi
         exit 0

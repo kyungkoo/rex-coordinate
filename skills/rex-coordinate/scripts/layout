@@ -69,8 +69,8 @@ case "$mode" in
         rex block close "$tmp" >/dev/null 2>&1 || true
         exit 1
       fi
-      rex block close "$tmp"
       moved+=("$block")
+      rex block close "$tmp"
     done
     ;;
 esac

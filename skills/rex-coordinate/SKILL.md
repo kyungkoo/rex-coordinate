@@ -67,6 +67,7 @@ S/wait-claude ID
 | `state=blocked` | Tell the user which tab is waiting and for what. The user approves or answers in that tab. Start `wait-claude ID` in the background again right away |
 | `state=failed`, `state=stopped` | Read the tab with `rex capture -b BLOCK --trim` and tell the user |
 
+- If `wait-claude` cannot parse the log or a completed worker has no readable reply after 10 attempts, it exits with an error without marking the answer as reported. Inspect the tab with `rex capture -b BLOCK --trim` and retry once the log is available.
 - `wait-claude` does not report the same state twice. Do not run it again on a finished worker unless you sent something new.
 - To follow up, send a `SendMessage` to the worker's name, then start `wait-claude ID` in the background again.
 - If it fails with `Workspace not trusted`, do not change the trust setting yourself. Open a tab with `rex window new "Trust folder" -c "$dir" -- claude` and start the worker again after the user approves.
@@ -88,7 +89,8 @@ S/codex-worker send BLOCK SESSION_ID "$message_file"
 |---|---|
 | `state=done` | Read the printed report and check the result (section 6) |
 | `state=interrupted` | The user stopped the turn in the tab. Ask the user how to go on. `send` does not work until the session is reopened |
-| `state=not-started` | Codex hit a startup prompt (such as folder trust) or did not start within a minute. The tab's screen is printed. If it asks to trust the folder, do not answer it yourself: tell the user which tab to approve in, and run `S/codex-worker wait BLOCK TAG` in the background with the printed `tag=` |
+| `state=not-started` after `send` | Delivery could not be confirmed for about a minute. Check the tab before resending to avoid duplicate work. If interrupted, ask the user how to proceed before reopening the session |
+| `state=not-started` after `start` | Codex hit a startup prompt (such as folder trust) or did not start within a minute. The tab's screen is printed. If it asks to trust the folder, do not answer it yourself: tell the user which tab to approve in, and run `S/codex-worker wait BLOCK TAG` in the background with the printed `tag=` |
 | `state=closed` | Codex exited or the tab was closed, which also ends the work. If the tab stayed open (`--keep-open`), the captured screen is printed so errors can be inspected |
 
 - To reopen a closed or interrupted session, close its tab if it is still open, then run `start` with the session ID as the last argument and record the new `BLOCK` with `S/workers add codex SESSION_ID NEW_BLOCK ...` (which replaces the old entry). The conversation is kept.
