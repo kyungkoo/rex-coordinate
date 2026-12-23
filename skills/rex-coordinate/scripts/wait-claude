@@ -1,22 +1,106 @@
 #!/bin/bash
 # wait-claude ID: print the state and last message when a Claude worker finishes or waits for an answer.
 # A state that was already reported is not reported again.
+set -euo pipefail
 : "${REX_BLOCK:?rex-coordinate only works inside the Rex terminal}"
 [[ $# -eq 1 && $1 =~ ^[A-Za-z0-9-]+$ ]] || { sed -n '2,3p' "$0"; exit 2; }
-cache=~/.cache/rex-coordinate; mkdir -p -m 700 "$cache"
-seen=$cache/$1 fails=0
-while [ $fails -lt 10 ]; do
-  if row=$(claude agents --json --all | jq -er --arg id "$1" '.[] | select(.id == $id) | "\(.state) \(.sessionId) \(.waitingFor // "-")"'); then
+
+claude_dir=${CLAUDE_CONFIG_DIR:-$HOME/.claude}
+cache=$HOME/.cache/rex-coordinate
+(umask 077 && mkdir -p "$cache")
+chmod 700 "$cache"
+seen=$cache/$1
+fails=0
+log_fails=0
+
+# Read the marker and answer from the same snapshot, even if the log grows.
+read_reply() {
+  # shellcheck disable=SC2016
+  jq -rs '
+    [.[] | select(.type == "assistant")] |
+    (if length == 0 then "none"
+     else "\(length):\(last | (.uuid // .message.id // "seen"))"
+     end),
+    ([
+      .[] |
+      (.message.content | if type == "string" then [{type: "text", text: .}] elif type == "array" then . else [] end)[] |
+      objects | select(.type == "text" or .type == "tool_use") |
+      if .type == "text" then (.text // "") else "\(.name) \(.input)" end
+    ] | last // "")
+  ' "$1" 2>/dev/null
+}
+
+while [ "$fails" -lt 10 ]; do
+  # shellcheck disable=SC2016
+  if row=$(claude agents --json --all | jq -er --arg id "$1" '
+    first(.[] | select(.id == $id)) |
+    [
+      ((.state // "") | gsub("[\\t\\r\\n]+"; " ") | if . == "" then "unknown" else . end),
+      ((.sessionId // "") | if . == "" then "-" else . end),
+      ((.waitingFor // "") | gsub("[\\t\\r\\n]+"; " ") | if . == "" then "-" else . end)
+    ] | join("\t")
+  '); then
     fails=0
-    read -r state session waiting <<<"$row"
-    if [ "$state" != working ]; then
-      log=$(ls ~/.claude/projects/*/"$session".jsonl)
-      mark=$(jq -r 'select(.type == "user" or .type == "assistant") | .uuid' "$log" | tail -1)
-      if [ "$mark" != "$(cat "$seen" 2>/dev/null)" ]; then
-        echo "$mark" >"$seen"
-        echo "state=$state waiting=$waiting"
-        jq -rs '[.[] | select(.type == "assistant") | .message.content[] | select(.type == "text" or .type == "tool_use") | .text // "\(.name) \(.input)"] | last' "$log"
-        exit
+    IFS=$'\t' read -r state session waiting <<<"$row"
+    if [ "$state" = working ]; then
+      log_fails=0
+    else
+      log=''
+      if [ "$session" != "-" ] && [[ $session =~ ^[A-Za-z0-9_-]+$ ]]; then
+        shopt -s nullglob
+        matches=("$claude_dir"/projects/*/"$session".jsonl)
+        shopt -u nullglob
+        if [ "${#matches[@]}" -gt 0 ]; then
+          log=${matches[0]}
+          for candidate in "${matches[@]}"; do
+            if [ "$candidate" -nt "$log" ]; then
+              log=$candidate
+            fi
+          done
+        fi
+      fi
+      # Track assistant count + last UUID (not user) so a SendMessage follow-up
+      # written before state flips to "working" does not re-report stale output,
+      # and missing UUIDs still advance on new assistant records.
+      mark=none
+      msg=''
+      problem=''
+      if [ -f "$log" ]; then
+        if reply=$(read_reply "$log"); then
+          mark=${reply%%$'\n'*}
+          if [[ $reply == *$'\n'* ]]; then
+            msg=${reply#*$'\n'}
+          fi
+        else
+          problem="cannot parse session log: $log"
+        fi
+      fi
+      # A terminal failure or a permission prompt may have no transcript.
+      if [ "$state" = "done" ] && [ -z "$msg" ] && [ -z "$problem" ]; then
+        problem="no assistant reply in session log (session=$session)"
+      fi
+      if [ -n "$problem" ]; then
+        log_fails=$((log_fails + 1))
+        if [ "$log_fails" -ge 10 ]; then
+          echo "worker $1: $problem after $log_fails attempts" >&2
+          exit 1
+        fi
+        sleep 3
+        continue
+      fi
+      log_fails=0
+      key="${state}"$'\n'"${waiting}"$'\n'"${mark}"
+      prev=''
+      [ ! -f "$seen" ] || prev=$(cat "$seen")
+      if [ "$key" != "$prev" ]; then
+        tmp_seen=$(mktemp "$cache/.seen.XXXXXX")
+        printf '%s\n' "$key" >"$tmp_seen"
+        mv "$tmp_seen" "$seen"
+        printf 'state=%s waiting=%s\n' "$state" "$waiting"
+        if [ -n "$msg" ]; then
+          printf '%s\n' "$msg"
+        fi
+        exit 0
       fi
     fi
   else
@@ -24,4 +108,5 @@ while [ $fails -lt 10 ]; do
   fi
   sleep 3
 done
-echo "worker $1 not found" >&2; exit 1
+echo "worker $1 not found" >&2
+exit 1

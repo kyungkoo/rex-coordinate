@@ -57,13 +57,14 @@ You can also call it directly with `/rex-coordinate`.
 
 ## How it works
 
-Claude workers are Claude Code background sessions, and the tabs are views attached to them. Three small bash scripts fill the gaps:
+Claude workers are Claude Code background sessions, and the tabs are views attached to them. Four small bash scripts fill the gaps:
 
 | Script | Job |
 |---|---|
 | `wait-claude` | Waits until a Claude worker finishes or needs an answer |
 | `codex-worker` | Runs interactive Codex in a tab, sends follow-ups, and waits for each answer |
 | `layout` | Moves workers between tabs and panes, then restores your focus |
+| `workers` | Tracks workers started by the lead session and their worktrees |
 
 ## License
 

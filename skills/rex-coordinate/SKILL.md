@@ -51,11 +51,11 @@ A worker cannot see this conversation. Write a brief file in a temporary folder 
 ## 4. Claude worker
 
 ```sh
-[ -n "$REX_BLOCK" ] && cd "$dir" && claude --bg --name "Login fix (Claude)" --model opus --effort high -- "$(cat "$brief_file")"
+[ -n "$REX_BLOCK" ] && (cd "$dir" && claude --bg --name "Login fix (Claude)" --model opus --effort high -- "$(cat "$brief_file")")
 rex window new "Login fix (Claude)" --focus=false --json -- claude attach ID
 ```
 
-The first command prints `backgrounded · ID`. Use that ID in the second command to open the tab; its `block_ids` is the tab's BLOCK. Then run the command below as a **background Bash** command. When the worker finishes or waits for an answer, it prints the state and the last message, and the lead wakes up.
+The first command prints `backgrounded · ID`. Use that ID in the second command to open the tab; its `block_ids` is the tab's BLOCK. Record it with `S/workers add claude ID BLOCK "Login fix (Claude)"` (and re-run with the worktree path once the worker reports one, if needed), then run the command below as a **background Bash** command. When the worker finishes or waits for an answer, it prints the state and the last message, and the lead wakes up.
 
 ```sh
 S/wait-claude ID
@@ -67,6 +67,7 @@ S/wait-claude ID
 | `state=blocked` | Tell the user which tab is waiting and for what. The user approves or answers in that tab. Start `wait-claude ID` in the background again right away |
 | `state=failed`, `state=stopped` | Read the tab with `rex capture -b BLOCK --trim` and tell the user |
 
+- If `wait-claude` cannot parse the log or a completed worker has no readable reply after 10 attempts, it exits with an error without marking the answer as reported. Inspect the tab with `rex capture -b BLOCK --trim` and retry once the log is available.
 - `wait-claude` does not report the same state twice. Do not run it again on a finished worker unless you sent something new.
 - To follow up, send a `SendMessage` to the worker's name, then start `wait-claude ID` in the background again.
 - If it fails with `Workspace not trusted`, do not change the trust setting yourself. Open a tab with `rex window new "Trust folder" -c "$dir" -- claude` and start the worker again after the user approves.
@@ -82,16 +83,17 @@ S/codex-worker start "Login review (Codex)" "$dir" MODEL EFFORT read-only "$brie
 S/codex-worker send BLOCK SESSION_ID "$message_file"
 ```
 
-`start` opens the tab and prints `block=` right away, then `session=`. `send` follows up in the same tab and conversation. If the worker is busy, it answers after the current turn. To read `block=` and `session=` while it runs, read the background command's output file.
+`start` opens the tab and prints `block=` right away, then `session=`. Record the tab once `block=` is printed with `S/workers add codex - BLOCK "Login review (Codex)" "$worktree"` (omit the last argument when not using a dedicated worktree), then re-run with `SESSION_ID` instead of `-` once `session=` is printed. `send` follows up in the same tab and conversation. If the worker is busy, it answers after the current turn. To read `block=` and `session=` while it runs, read the background command's output file.
 
 | Output | What to do |
 |---|---|
 | `state=done` | Read the printed report and check the result (section 6) |
 | `state=interrupted` | The user stopped the turn in the tab. Ask the user how to go on. `send` does not work until the session is reopened |
-| `state=not-started` | Codex did not start within a minute. The tab's screen is printed. If it asks to trust the folder, do not answer it yourself: tell the user which tab to approve in, and run `S/codex-worker wait BLOCK TAG` in the background with the printed `tag=` |
-| `state=closed` | Codex exited or the tab was closed, which also ends the work |
+| `state=not-started` after `send` | Delivery could not be confirmed for about a minute. Check the tab before resending to avoid duplicate work. If interrupted, ask the user how to proceed before reopening the session |
+| `state=not-started` after `start` | Codex hit a startup prompt (such as folder trust) or did not start within a minute. The tab's screen is printed. If it asks to trust the folder, do not answer it yourself: tell the user which tab to approve in, and run `S/codex-worker wait BLOCK TAG` in the background with the printed `tag=` |
+| `state=closed` | Codex exited or the tab was closed, which also ends the work. If the tab stayed open (`--keep-open`), the captured screen is printed so errors can be inspected |
 
-- To reopen a closed or interrupted session, close its tab if it is still open, then run `start` with the session ID as the last argument. The conversation is kept.
+- To reopen a closed or interrupted session, close its tab if it is still open, then run `start` with the session ID as the last argument and record the new `BLOCK` with `S/workers add codex SESSION_ID NEW_BLOCK ...` (which replaces the old entry). The conversation is kept.
 - Only answers to `start` and `send` are reported. If the user talks to the worker in the tab, read the tab with `rex capture -b BLOCK --trim`.
 - Codex never asks for approval: commands the sandbox blocks fail. The default is `read-only`. For edits, create a worktree first, pass its path as `$dir`, and use `workspace-write`. The lead commits.
 - Do not start or resume a worker with plain `codex`. It uses a server shared by all Codex sessions, so commands see another tab's `REX_BLOCK` and keep running after the tab is closed. The script passes `--no-daemon` to avoid this.
@@ -109,19 +111,21 @@ The lead merges, pushes, and opens PRs, only as far as the user asked.
 
 ## 7. Layout
 
-Use tabs by default and do not move the user's view. Rex on other computers shows the same layout, so make panes only when the user asks.
+Use tabs by default and do not move the user's view. Rex on other computers shows the same layout, so make panes only when the user asks. Run `S/workers list` to recall the workers this session started (especially after long sessions or compaction).
 
 ```sh
-S/layout side BLOCK [BLOCK...]   # to the right of the lead, top to bottom
-S/layout tab BLOCK "NAME"        # back to a tab
+S/layout side BLOCK [BLOCK...]               # to the right of the lead, top to bottom
+S/layout tab BLOCK "NAME" [BLOCK "NAME"...]  # back to tabs
 ```
 
 Plain `rex move` moves the focus to the moved pane. `layout` restores the tab and focus the user was looking at.
 
 ## 8. Clean up
 
-After reporting, ask whether to clean up, and clean up only workers this session started.
+After reporting, ask whether to clean up, run `S/workers list` to confirm which workers and worktrees belong to this session, and clean up only workers this session started.
 
 - Close a tab with `rex block close BLOCK`. This also ends a Codex worker, which stays open until then.
 - End a Claude worker with `claude stop ID`. To remove it from the list too, run `claude rm ID`, then delete its notice record with `rm -f ~/.cache/rex-coordinate/ID`.
 - `claude rm` also deletes the worker's worktree. If it holds changes that are not committed or not moved elsewhere, do not run it; tell the user first.
+- For Codex worktrees created by the lead, check `git status` and confirm any needed changes are merged or saved before running `git worktree remove <path>` and deleting any temporary branch or brief files.
+- Remove each cleaned worker from the registry with `S/workers rm BLOCK`.

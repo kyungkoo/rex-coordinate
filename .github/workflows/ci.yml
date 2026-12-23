@@ -1,0 +1,57 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+jobs:
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check bash syntax
+        run: |
+          for script in skills/rex-coordinate/scripts/* tests/test_scripts.sh; do
+            bash -n "$script"
+          done
+      - name: Run shellcheck
+        run: |
+          set -o pipefail
+          shellcheck --format=gcc \
+            skills/rex-coordinate/scripts/codex-worker \
+            skills/rex-coordinate/scripts/layout \
+            skills/rex-coordinate/scripts/wait-claude \
+            skills/rex-coordinate/scripts/workers \
+            tests/test_scripts.sh | awk -F: '{
+              file=$1; line=$2; col=$3;
+              msg=substr($0, length($1)+length($2)+length($3)+4);
+              sub(/^ /, "", msg);
+              printf "::error file=%s,line=%s,col=%s::%s\n", file, line, col, msg
+            }'
+
+  test:
+    timeout-minutes: 5
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            bash: bash
+          - os: macos-latest
+            bash: /bin/bash
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+      - name: Check bash syntax
+        run: |
+          for script in skills/rex-coordinate/scripts/* tests/test_scripts.sh; do
+            ${{ matrix.bash }} -n "$script"
+          done
+      - name: Ensure jq is installed
+        if: runner.os == 'macOS'
+        run: command -v jq >/dev/null || brew install jq
+      - name: Run mock tests
+        run: ${{ matrix.bash }} tests/test_scripts.sh
